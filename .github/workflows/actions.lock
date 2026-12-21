@@ -11,7 +11,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-dotnet@v6.1.0'
         - 'actions/setup-node@v7.2.0'
-        - 'azure/static-web-apps-deploy@v1'
+        - 'azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
@@ -28,8 +28,8 @@ dependencies:
         commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
-    'azure/static-web-apps-deploy@v1':
-        ref: 'v1'
+    'azure/static-web-apps-deploy@1a947af9992250f3bc2e68ad0754c0b0c11566c9':
+        ref: 'v1-self-hosted'
         commit: 'sha1-1a947af9992250f3bc2e68ad0754c0b0c11566c9'
         owner_id: 6844498
         repo_id: 256014197
