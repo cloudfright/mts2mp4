@@ -1,0 +1,8 @@
+bin/
+obj/
+node_modules/
+wwwroot/js/media.js
+wwwroot/js/ffmpeg/
+wwwroot/ffmpeg-core/
+test-results/
+playwright-report/

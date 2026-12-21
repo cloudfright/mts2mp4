@@ -1,0 +1,42 @@
+name: Deploy to Azure Static Web Apps
+
+on:
+  workflow_call:
+    secrets:
+      STATIC_WEB_APP_API_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26'
+          check-latest: true
+          cache: npm
+
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build JavaScript
+        run: |
+          npm ci
+          npm run build
+
+      - name: Publish Blazor app
+        run: dotnet publish Avchd.csproj -c Release
+
+      - name: Deploy
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.STATIC_WEB_APP_API_TOKEN }}
+          action: upload
+          app_location: bin/Release/net10.0/publish/wwwroot
+          skip_app_build: true

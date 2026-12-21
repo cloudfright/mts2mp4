@@ -1,0 +1,260 @@
+@page "/"
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<PageTitle>AVCHD to MP4</PageTitle>
+
+<main class="shell">
+    <header>
+        <p class="eyebrow">LOCAL VIDEO TOOL / PROTOTYPE</p>
+        <h1>AVCHD to MP4</h1>
+        <p>Pick a camera folder, choose clips, and save MP4s on this device.</p>
+    </header>
+
+    <section class="toolbar">
+        <label class="button primary">
+            Choose AVCHD folder
+            <input id="folder-picker" type="file" webkitdirectory multiple disabled="@(busy || scanning || !ready)" />
+        </label>
+        <label class="button">
+            Choose clip files
+            <input id="file-picker" type="file" multiple disabled="@(busy || scanning || !ready)" />
+        </label>
+        <button @onclick="ToggleAll" disabled="@(busy || clips.Count == 0)">@(AllSelected ? "Deselect all" : "Select all")</button>
+        <label for="output-mode">Save via</label>
+        <select id="output-mode" @bind="outputMode" disabled="@busy">
+            <option value="photos">Photos / Files</option>
+            <option value="folder">Desktop folder</option>
+        </select>
+        <button id="convert-button" disabled="@(busy || scanning || SelectedCount == 0)">Convert selected (@SelectedCount)</button>
+    </section>
+
+    <p class="notice">Processing stays on this device. For Photos / Files, MP4s use temporary browser storage until you share or download them and remove the temporary copies. Original files are not changed.</p>
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <p class="status" role="status">@message</p>
+    }
+
+    @if (stagedExports.Count > 0)
+    {
+        <section class="exports" aria-label="Temporary exports">
+            <h2>Temporary exports</h2>
+            <p>Use Share and choose Save Video if offered, or download to Files. Check the video before removing its temporary copy.</p>
+            @foreach (var item in stagedExports)
+            {
+                <div class="export">
+                    <div><strong>@item.Name</strong> <small>@(item.Complete ? FormatSize(item.Size) : "Incomplete conversion")</small></div>
+                    <div class="export-actions">
+                        @if (item.Complete)
+                        {
+                            <button type="button" data-share-export="@item.Id" disabled="@busy">Share / Save to Photos</button>
+                            <a class="button" href="@item.Url" download="@item.Name">Download</a>
+                        }
+                        <button type="button" @onclick="() => RemoveExport(item.Id)" disabled="@busy">Remove temporary copy</button>
+                    </div>
+                </div>
+            }
+        </section>
+    }
+
+    @if (clips.Count == 0)
+    {
+        <section class="empty">
+            <h2>Your clips will appear here</h2>
+            <p>Select the folder containing your AVCHD package or its STREAM folder, or choose individual .MTS and .M2TS files.</p>
+        </section>
+    }
+    else
+    {
+        <div class="preview-progress">
+            <label for="preview-progress">Previews processed: @previewsCompleted / @clips.Count (@(previewsCompleted * 100 / clips.Count)%)</label>
+            <progress id="preview-progress" value="@previewsCompleted" max="@clips.Count"></progress>
+        </div>
+        <div class="summary"><strong>@clips.Count clips</strong> <span>@SelectedCount selected</span></div>
+        <section class="grid" aria-label="Video clips">
+            @foreach (var clip in clips)
+            {
+                <label class="clip">
+                    <div class="thumbnail">
+                        @if (clip.Thumbnail is not null)
+                        {
+                            <img src="@clip.Thumbnail" alt="" />
+                        }
+                        else
+                        {
+                            <span>Preview unavailable</span>
+                        }
+                        <input type="checkbox" data-clip-id="@clip.Id" @bind="clip.Selected" disabled="@busy" aria-label="@($"Select {clip.Path}")" />
+                    </div>
+                    <div class="clip-info">
+                        <strong title="@clip.Path">@clip.Name</strong>
+                        <small>@clip.Path</small>
+                        <small>@FormatSize(clip.Size)</small>
+                        @if (!string.IsNullOrEmpty(clip.Status))
+                        {
+                            <small class="clip-status">@clip.Status</small>
+                        }
+                    </div>
+                </label>
+            }
+        </section>
+    }
+</main>
+
+@code {
+    private readonly List<Clip> clips = [];
+    private readonly List<StagedExport> stagedExports = [];
+    private IJSObjectReference? module;
+    private DotNetObjectReference<Home>? reference;
+    private string message = "";
+    private bool busy;
+    private bool scanning;
+    private bool ready;
+    private string outputMode = "photos";
+    private int previewsCompleted;
+    private int SelectedCount => clips.Count(c => c.Selected);
+    private bool AllSelected => clips.Count > 0 && clips.All(c => c.Selected);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/media.js");
+            reference = DotNetObjectReference.Create(this);
+            var capabilities = await module.InvokeAsync<BrowserCapabilities>("initialize", reference);
+            outputMode = capabilities.CanWriteFolder ? "folder" : "photos";
+            ready = true;
+            StateHasChanged();
+        }
+        catch (JSException ex)
+        {
+            message = $"Could not load the media tools: {ex.Message}";
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public async Task SetBusy(bool value, string status)
+    {
+        busy = value;
+        message = status;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task SetScanning(bool value, string status)
+    {
+        scanning = value;
+        message = status;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task SetStatus(string status)
+    {
+        message = status;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task SetClips(List<Clip> items)
+    {
+        clips.Clear();
+        clips.AddRange(items);
+        previewsCompleted = 0;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task SetExports(List<StagedExport> items)
+    {
+        stagedExports.Clear();
+        stagedExports.AddRange(items);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task UpdateClip(int id, string? thumbnail, string status) =>
+        await UpdateClipCore(id, thumbnail, status);
+
+    [JSInvokable]
+    public async Task UpdatePreview(int id, string? thumbnail, string status, int completed)
+    {
+        if (id < 0 || id >= clips.Count || completed < 0 || completed > clips.Count)
+        {
+            message = "Preview progress is inconsistent. Please select the folder again.";
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+        previewsCompleted = completed;
+        await UpdateClipCore(id, thumbnail, status);
+    }
+
+    private async Task UpdateClipCore(int id, string? thumbnail, string status)
+    {
+        var clip = clips.FirstOrDefault(c => c.Id == id);
+        if (clip is null) return;
+        if (thumbnail is not null) clip.Thumbnail = thumbnail;
+        clip.Status = status;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void ToggleAll()
+    {
+        var select = !AllSelected;
+        foreach (var clip in clips) clip.Selected = select;
+    }
+
+    private async Task RemoveExport(string id)
+    {
+        if (module is null) return;
+        try
+        {
+            await module.InvokeVoidAsync("removeExport", id);
+        }
+        catch (JSException ex)
+        {
+            message = $"Could not remove temporary export: {ex.Message}";
+        }
+    }
+
+    private static string FormatSize(long size) => size >= 1_073_741_824
+        ? $"{size / 1_073_741_824d:F2} GB"
+        : $"{size / 1_048_576d:F1} MB";
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null)
+        {
+            await module.InvokeVoidAsync("dispose");
+            await module.DisposeAsync();
+        }
+        reference?.Dispose();
+    }
+
+    public sealed class Clip
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public string Path { get; set; } = "";
+        public long Size { get; set; }
+        public string? Thumbnail { get; set; }
+        public string Status { get; set; } = "";
+        public bool Selected { get; set; }
+    }
+
+    public sealed class BrowserCapabilities
+    {
+        public bool CanWriteFolder { get; set; }
+    }
+
+    public sealed class StagedExport
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public bool Complete { get; set; }
+        public long Size { get; set; }
+        public string? Url { get; set; }
+    }
+}
