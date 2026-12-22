@@ -33,12 +33,30 @@
         <button id="convert-button" disabled="@(busy || scanning || SelectedCount == 0)">Convert selected (@SelectedCount)</button>
     </section>
 
-    <p class="notice">Processing stays on this device. For Photos / Files, MP4s use temporary browser storage until you share or download them and remove the temporary copies. Original files are not changed.</p>
-    <p class="notice">For interlaced clips, enable iPad compatibility before choosing files to use software previews and deinterlace and re-encode video. This can take a long time.</p>
     @if (!string.IsNullOrEmpty(message))
     {
         <p class="status" role="status">@message</p>
     }
+
+    @if (scanning)
+    {
+        <div class="preview-activity" aria-live="polite">
+            <label for="preview-activity">@PreviewActivity</label>
+            <progress id="preview-activity"></progress>
+            <small>The current preview has no measurable percentage and may take a while.</small>
+        </div>
+    }
+
+    @if (clips.Count > 0)
+    {
+        <div class="preview-progress">
+            <label for="preview-progress">Previews processed: @previewsCompleted / @clips.Count (@(previewsCompleted * 100 / clips.Count)%)</label>
+            <progress id="preview-progress" value="@previewsCompleted" max="@clips.Count"></progress>
+        </div>
+    }
+
+    <p class="notice">Processing stays on this device. For Photos / Files, MP4s use temporary browser storage until you share or download them and remove the temporary copies. Original files are not changed.</p>
+    <p class="notice">For interlaced clips, enable iPad compatibility before choosing files to use software previews and deinterlace and re-encode video. This can take a long time. Compatibility exports include video and audio only; subtitles and other tracks are not exported.</p>
 
     @if (stagedExports.Count > 0)
     {
@@ -71,10 +89,6 @@
     }
     else
     {
-        <div class="preview-progress">
-            <label for="preview-progress">Previews processed: @previewsCompleted / @clips.Count (@(previewsCompleted * 100 / clips.Count)%)</label>
-            <progress id="preview-progress" value="@previewsCompleted" max="@clips.Count"></progress>
-        </div>
         <div class="summary"><strong>@clips.Count clips</strong> <span>@SelectedCount selected</span></div>
         <section class="grid" aria-label="Video clips">
             @foreach (var clip in clips)
@@ -120,6 +134,9 @@
     private int previewsCompleted;
     private int SelectedCount => clips.Count(c => c.Selected);
     private bool AllSelected => clips.Count > 0 && clips.All(c => c.Selected);
+    private string PreviewActivity => clips.Count == 0 ? "Reading selected files..."
+        : previewsCompleted < clips.Count ? $"Generating preview {previewsCompleted + 1} of {clips.Count}: {clips[previewsCompleted].Name}"
+        : "Finishing previews...";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -145,6 +162,16 @@
     {
         busy = value;
         message = status;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task BeginScanning()
+    {
+        scanning = true;
+        clips.Clear();
+        previewsCompleted = 0;
+        message = "Reading selected files...";
         await InvokeAsync(StateHasChanged);
     }
 

@@ -97,6 +97,35 @@ public class HomeTests : BunitContext
         Assert.False(component.Find("#convert-button").HasAttribute("disabled"));
     }
 
+    [Fact]
+    public async Task PreviewActivityShowsCurrentWorkAndClearsAfterScanning()
+    {
+        SetUpMedia();
+        var component = Render<Home>();
+        await component.InvokeAsync(() => component.Instance.SetClips(Clips()));
+        await component.InvokeAsync(() => component.Instance.BeginScanning());
+
+        Assert.Equal("Reading selected files...", component.Find("label[for='preview-activity']").TextContent);
+        Assert.False(component.Find("#preview-activity").HasAttribute("value"));
+        Assert.Empty(component.FindAll("#preview-progress"));
+        Assert.Empty(component.FindAll("[data-clip-id]"));
+        Assert.True(component.Find("#file-picker").HasAttribute("disabled"));
+
+        await component.InvokeAsync(() => component.Instance.SetClips(Clips()));
+        Assert.Equal("Generating preview 1 of 2: first.MTS", component.Find("label[for='preview-activity']").TextContent);
+        Assert.Equal("0", component.Find("#preview-progress").GetAttribute("value"));
+
+        await component.InvokeAsync(() => component.Instance.UpdatePreview(0, null, "Ready", 1));
+        Assert.Equal("Generating preview 2 of 2: second.MTS", component.Find("label[for='preview-activity']").TextContent);
+        Assert.Equal("1", component.Find("#preview-progress").GetAttribute("value"));
+
+        await component.InvokeAsync(() => component.Instance.UpdatePreview(1, null, "Ready", 2));
+        Assert.Equal("Finishing previews...", component.Find("label[for='preview-activity']").TextContent);
+        await component.InvokeAsync(() => component.Instance.SetScanning(false, "Ready"));
+        Assert.Empty(component.FindAll("#preview-activity"));
+        Assert.Equal("2", component.Find("#preview-progress").GetAttribute("value"));
+    }
+
     [Theory]
     [InlineData(-1, 1)]
     [InlineData(2, 1)]

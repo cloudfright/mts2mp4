@@ -199,17 +199,19 @@ async function loadFolder(event) {
     }
     scanningInProgress = true;
     try {
+        files = [];
+        await dotnet.invokeMethodAsync('BeginScanning');
+        await new Promise(resolve => setTimeout(resolve, 0));
         const compatibility = document.getElementById('compatibility-mode').checked
             && document.getElementById('output-mode').value === 'photos';
         for (const url of previewUrls) URL.revokeObjectURL(url);
         previewUrls = [];
         files = Array.from(event.target.files).filter(file => /\.(mts|m2ts)$/i.test(file.name))
             .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
-        event.target.value = '';
-        await dotnet.invokeMethodAsync('SetScanning', true, 'Generating previews. You can select clips now; conversion will be available when previews are complete.');
         await dotnet.invokeMethodAsync('SetClips', files.map((file, id) => ({
             id, name: file.name, path: file.webkitRelativePath || file.name, size: file.size, status: 'Generating preview...'
         })));
+        await dotnet.invokeMethodAsync('SetScanning', true, 'Generating previews. You can select clips now; conversion will be available when previews are complete.');
         for (const [id, file] of files.entries()) {
             let thumbnail = null;
             let status = 'Ready';
@@ -233,6 +235,7 @@ async function loadFolder(event) {
     } catch (error) {
         await dotnet.invokeMethodAsync('SetScanning', false, `Preview generation stopped: ${errorText(error)}`);
     } finally {
+        event.target.value = '';
         scanningInProgress = false;
     }
 }

@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initialize, dispose } from '../wwwroot/js/media.js';
 
+test('starts scanning before inspecting the selected files', async () => {
+    const originalDocument = globalThis.document;
+    const listeners = {};
+    const events = [];
+    const element = { addEventListener: (name, handler) => { listeners[name] = handler; }, removeEventListener() {} };
+    globalThis.document = { getElementById: () => element, addEventListener() {}, removeEventListener() {} };
+
+    try {
+        await initialize({ invokeMethodAsync: async name => { events.push(name); } });
+        const target = {
+            get files() { events.push('read files'); return []; },
+            value: 'selected'
+        };
+        await listeners.change({ target });
+        assert.ok(events.indexOf('BeginScanning') < events.indexOf('read files'));
+        assert.ok(events.indexOf('read files') < events.indexOf('SetClips'));
+        assert.equal(target.value, '');
+    } finally {
+        dispose();
+        globalThis.document = originalDocument;
+    }
+});
+
 test('a stuck software decoder is terminated and later clips continue', async () => {
     const originalDocument = globalThis.document;
     const originalWorker = globalThis.Worker;

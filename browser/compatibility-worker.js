@@ -51,9 +51,9 @@ self.onmessage = async ({ data: { file, outputHandle } }) => {
         });
         const messages = [];
         ffmpeg.setLogger(({ type, message }) => {
-            if (type === 'fferr') {
+            if (type === 'stderr' && message.trim() && !message.trimStart().startsWith('frame=')) {
                 messages.push(message);
-                if (messages.length > 5) messages.shift();
+                if (messages.length > 10) messages.shift();
             }
         });
         ffmpeg.setProgress(({ progress }) => self.postMessage({ type: 'progress', progress }));
@@ -62,14 +62,17 @@ self.onmessage = async ({ data: { file, outputHandle } }) => {
         attachOutputFile(ffmpeg.FS, access);
         ffmpeg.exec(
             '-i', '/input/input.mts',
-            '-map', '0:v', '-map', '0:a?', '-map', '0:s?', '-map', '0:d?', '-map', '0:t?',
+            '-map', '0:v', '-map', '0:a?',
             '-vf', 'yadif=mode=send_frame:parity=auto:deint=all',
             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-            '-c:a', 'aac', '-ac', '2', '-c:s', 'copy', '-c:d', 'copy', '-c:t', 'copy',
+            '-c:a', 'aac', '-ac', '2',
             '-movflags', '+faststart',
             '-y', '/output.mp4'
         );
-        if (ffmpeg.ret !== 0) throw new Error(`Compatibility conversion failed: ${messages.join(' ')}`);
+        if (ffmpeg.ret !== 0) {
+            const detail = messages.join(' ').slice(-4000) || 'FFmpeg returned no diagnostic output';
+            throw new Error(`Compatibility conversion failed (FFmpeg exit code ${ffmpeg.ret}): ${detail}`);
+        }
         access.flush();
         access.close();
         access = undefined;

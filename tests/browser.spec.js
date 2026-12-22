@@ -61,6 +61,9 @@ test('allows selection during previews but waits for failed previews before conv
     try {
         await expect.poll(() => workerRequested).toBe(true);
         await expect(page.locator('.clip-status').first()).toHaveText('Trying software preview...');
+        await expect(page.locator('#preview-activity')).toBeVisible();
+        await expect(page.locator('#preview-activity')).not.toHaveAttribute('value');
+        await expect(page.locator('label[for="preview-activity"]')).toHaveText('Generating preview 1 of 2: bad.mts');
         await expect(page.locator('#preview-progress')).toHaveAttribute('value', '0');
         await page.getByRole('checkbox', { name: 'Select bad.mts' }).check();
         await expect(page.locator('#convert-button')).toHaveText('Convert selected (1)');
@@ -71,11 +74,46 @@ test('allows selection during previews but waits for failed previews before conv
     }
 
     await expect(page.getByRole('status')).toHaveText('Found 2 clips.');
+    await expect(page.locator('#preview-activity')).toHaveCount(0);
     await expect(page.locator('#preview-progress')).toHaveAttribute('value', '2');
     await expect(page.locator('#preview-progress')).toHaveAttribute('max', '2');
     await expect(page.locator('.clip-status').first()).toContainText('Preview unavailable:');
     await expect(page.locator('.clip-status').last()).toHaveText('Ready');
     await expect(page.locator('#convert-button')).toBeEnabled();
+});
+
+test('shows visible activity while a single preview is being generated', async ({ page }) => {
+    let releaseWorker;
+    const workerGate = new Promise(resolve => { releaseWorker = resolve; });
+    let workerRequested = false;
+    await page.route('**/js/ffmpeg/worker.js', async route => {
+        workerRequested = true;
+        await workerGate;
+        await route.continue();
+    });
+
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await openApp(page);
+    await page.locator('#output-mode').selectOption('photos');
+    await page.locator('#compatibility-mode').check();
+    await page.locator('#file-picker').setInputFiles(fixture);
+    try {
+        await expect.poll(() => workerRequested).toBe(true);
+        await expect(page.locator('label[for="preview-activity"]')).toHaveText('Generating preview 1 of 1: synthetic.mts');
+        await expect(page.locator('#preview-activity')).toBeVisible();
+        await expect(page.locator('#preview-activity')).not.toHaveAttribute('value');
+        await expect(page.locator('#preview-progress')).toHaveAttribute('value', '0');
+        await expect(page.locator('#preview-progress')).toHaveAttribute('max', '1');
+        const bounds = await page.locator('#preview-activity').boundingBox();
+        expect(bounds.y).toBeGreaterThanOrEqual(0);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(1180);
+    } finally {
+        releaseWorker();
+    }
+
+    await expect(page.getByRole('status')).toHaveText('Found 1 clips.');
+    await expect(page.locator('#preview-activity')).toHaveCount(0);
+    await expect(page.locator('#preview-progress')).toHaveAttribute('value', '1');
 });
 
 test('shows conversion progress and restores exports until explicitly removed', async ({ page }) => {

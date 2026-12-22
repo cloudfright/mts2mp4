@@ -23,6 +23,8 @@ select { border: 1px solid #cbd6d3; border-radius: 8px; background: white; paddi
 .export-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .empty { text-align: center; padding: 80px 20px; border: 1px dashed #b6c8c2; border-radius: 14px; color: #65756f; margin-top: 30px; }
 .empty h2 { color: #304941; }
+.preview-activity { display: grid; gap: 8px; margin-top: 16px; padding: 13px 16px; background: #e4efec; border-radius: 8px; color: #304941; overflow-wrap: anywhere; }
+.preview-activity progress { width: 100%; height: 12px; accent-color: #136b5d; }
 .preview-progress { display: grid; gap: 8px; margin-top: 24px; color: #52665f; font-size: .9rem; }
 .preview-progress progress { width: 100%; height: 12px; accent-color: #136b5d; }
 .summary { display: flex; justify-content: space-between; margin: 28px 0 14px; color: #52665f; }
