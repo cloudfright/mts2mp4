@@ -26,10 +26,15 @@
             <option value="photos">Photos / Files</option>
             <option value="folder">Desktop folder</option>
         </select>
+        <label>
+            <input id="compatibility-mode" type="checkbox" @bind="compatibilityMode" disabled="@(busy || scanning || !ready || outputMode != "photos")" />
+            iPad compatibility (slower)
+        </label>
         <button id="convert-button" disabled="@(busy || scanning || SelectedCount == 0)">Convert selected (@SelectedCount)</button>
     </section>
 
     <p class="notice">Processing stays on this device. For Photos / Files, MP4s use temporary browser storage until you share or download them and remove the temporary copies. Original files are not changed.</p>
+    <p class="notice">For interlaced clips, enable iPad compatibility before choosing files to use software previews and deinterlace and re-encode video. This can take a long time.</p>
     @if (!string.IsNullOrEmpty(message))
     {
         <p class="status" role="status">@message</p>
@@ -110,6 +115,7 @@
     private bool busy;
     private bool scanning;
     private bool ready;
+    private bool compatibilityMode;
     private string outputMode = "photos";
     private int previewsCompleted;
     private int SelectedCount => clips.Count(c => c.Selected);

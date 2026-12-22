@@ -2,6 +2,7 @@ bin/
 obj/
 node_modules/
 wwwroot/js/media.js
+wwwroot/js/compatibility-worker.js
 wwwroot/js/ffmpeg/
 wwwroot/ffmpeg-core/
 test-results/

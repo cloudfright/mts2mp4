@@ -129,6 +129,35 @@ async function softwareThumbnail(file) {
     }
 }
 
+function compatibilityConversion(file, outputHandle, onProgress) {
+    return new Promise((resolve, reject) => {
+        const worker = new Worker(new URL('./compatibility-worker.js', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }) => {
+            if (data.type === 'progress') {
+                onProgress(data.progress);
+            } else if (data.type === 'complete') {
+                worker.terminate();
+                resolve();
+            } else if (data.type === 'error') {
+                worker.terminate();
+                const error = new Error(data.message);
+                error.name = data.name;
+                reject(error);
+            }
+        };
+        worker.onerror = event => {
+            worker.terminate();
+            reject(new Error(`Compatibility worker failed: ${event.message}`));
+        };
+        try {
+            worker.postMessage({ file, outputHandle });
+        } catch (error) {
+            worker.terminate();
+            reject(error);
+        }
+    });
+}
+
 function mediaInput(file) {
     return new Input({ source: new BlobSource(file), formats: [MPEG_TS] });
 }
@@ -170,6 +199,8 @@ async function loadFolder(event) {
     }
     scanningInProgress = true;
     try {
+        const compatibility = document.getElementById('compatibility-mode').checked
+            && document.getElementById('output-mode').value === 'photos';
         for (const url of previewUrls) URL.revokeObjectURL(url);
         previewUrls = [];
         files = Array.from(event.target.files).filter(file => /\.(mts|m2ts)$/i.test(file.name))
@@ -183,13 +214,17 @@ async function loadFolder(event) {
             let thumbnail = null;
             let status = 'Ready';
             try {
-                thumbnail = await browserThumbnail(file);
+                thumbnail = compatibility ? await softwareThumbnail(file) : await browserThumbnail(file);
             } catch (error) {
-                try {
-                    await dotnet.invokeMethodAsync('UpdateClip', id, null, 'Trying software preview...');
-                    thumbnail = await softwareThumbnail(file);
-                } catch (fallbackError) {
-                    status = `Preview unavailable: ${errorText(error)}; software fallback: ${errorText(fallbackError)}`;
+                if (compatibility) {
+                    status = `Preview unavailable: ${errorText(error)}`;
+                } else {
+                    try {
+                        await dotnet.invokeMethodAsync('UpdateClip', id, null, 'Trying software preview...');
+                        thumbnail = await softwareThumbnail(file);
+                    } catch (fallbackError) {
+                        status = `Preview unavailable: ${errorText(error)}; software fallback: ${errorText(fallbackError)}`;
+                    }
                 }
             }
             await dotnet.invokeMethodAsync('UpdatePreview', id, thumbnail, status, id + 1);
@@ -206,6 +241,7 @@ async function convertSelected() {
     const ids = [...document.querySelectorAll('[data-clip-id]:checked')].map(element => Number(element.dataset.clipId));
     if (!ids.length) return;
     const mode = document.getElementById('output-mode').value;
+    const compatibility = mode === 'photos' && document.getElementById('compatibility-mode').checked;
     let directory;
     if (mode === 'folder') {
         if (!window.showDirectoryPicker) {
@@ -226,17 +262,20 @@ async function convertSelected() {
             await dotnet.invokeMethodAsync('SetBusy', false, 'This browser does not support the temporary storage needed for Photos / Files.');
             return;
         }
-        try {
-            registerPhotoCodecs();
-        } catch (error) {
-            await dotnet.invokeMethodAsync('SetBusy', false, `Could not initialize Photos audio codecs: ${errorText(error)}`);
-            return;
+        if (!compatibility) {
+            try {
+                registerPhotoCodecs();
+            } catch (error) {
+                await dotnet.invokeMethodAsync('SetBusy', false, `Could not initialize Photos audio codecs: ${errorText(error)}`);
+                return;
+            }
         }
     } else {
         await dotnet.invokeMethodAsync('SetBusy', false, 'Choose a supported output method.');
         return;
     }
     await dotnet.invokeMethodAsync('SetBusy', true, `Converting ${ids.length} selected clips...`);
+    resetPreviewDecoder();
     let completed = 0;
     let stopReason = '';
     try {
@@ -265,29 +304,35 @@ async function convertSelected() {
                     stage = await photoStore.create(outputName);
                     handle = stage.fileHandle;
                 }
-                input = mediaInput(file);
-                writable = await handle.createWritable();
-                output = new Output({ format: new Mp4OutputFormat(), target: new StreamTarget(writable, { chunked: true }) });
-                const conversion = await Conversion.init(mode === 'photos'
-                    ? { input, output, video: { codec: 'avc' }, audio: { codec: 'aac', numberOfChannels: 2 } }
-                    : { input, output });
-                if (!conversion.isValid || conversion.discardedTracks.length) {
-                    const reasons = conversion.discardedTracks.map(item => `${item.track.type}: ${item.reason}`).join(', ');
-                    throw new Error(`Cannot preserve all recognized tracks${reasons ? ` (${reasons})` : ''}`);
-                }
-                if (mode === 'photos' && !conversion.utilizedTracks.some(track => track.type === 'video')) {
-                    throw new Error('No supported video track was found');
-                }
                 let lastPercent = -1;
                 let progressUpdate = Promise.resolve();
-                conversion.onProgress = progress => {
-                    const percent = Math.floor(progress * 20) * 5;
+                const onProgress = progress => {
+                    if (!Number.isFinite(progress)) return;
+                    const percent = Math.floor(Math.max(0, Math.min(1, progress)) * 20) * 5;
                     if (percent !== lastPercent) {
                         lastPercent = percent;
                         progressUpdate = progressUpdate.then(() => dotnet.invokeMethodAsync('UpdateClip', id, null, `Converting... ${percent}%`)).catch(console.error);
                     }
                 };
-                await conversion.execute();
+                if (compatibility) {
+                    await compatibilityConversion(file, handle, onProgress);
+                } else {
+                    input = mediaInput(file);
+                    writable = await handle.createWritable();
+                    output = new Output({ format: new Mp4OutputFormat(), target: new StreamTarget(writable, { chunked: true }) });
+                    const conversion = await Conversion.init(mode === 'photos'
+                        ? { input, output, video: { codec: 'avc' }, audio: { codec: 'aac', numberOfChannels: 2 } }
+                        : { input, output });
+                    if (!conversion.isValid || conversion.discardedTracks.length) {
+                        const reasons = conversion.discardedTracks.map(item => `${item.track.type}: ${item.reason}`).join(', ');
+                        throw new Error(`Cannot preserve all recognized tracks${reasons ? ` (${reasons})` : ''}`);
+                    }
+                    if (mode === 'photos' && !conversion.utilizedTracks.some(track => track.type === 'video')) {
+                        throw new Error('No supported video track was found');
+                    }
+                    conversion.onProgress = onProgress;
+                    await conversion.execute();
+                }
                 await progressUpdate;
                 writable = null;
                 if (stage) {

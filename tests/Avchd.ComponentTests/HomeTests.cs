@@ -37,6 +37,8 @@ public class HomeTests : BunitContext
 
         Assert.False(component.Find("#file-picker").HasAttribute("disabled"));
         Assert.True(component.Find($"#output-mode option[value='{expectedMode}']").HasAttribute("selected"));
+        Assert.False(component.Find("#compatibility-mode").HasAttribute("checked"));
+        Assert.Equal(canWriteFolder, component.Find("#compatibility-mode").HasAttribute("disabled"));
     }
 
     [Fact]
@@ -84,6 +86,7 @@ public class HomeTests : BunitContext
         Assert.Equal("Converting", component.Find("[role='status']").TextContent);
         Assert.True(component.Find("#file-picker").HasAttribute("disabled"));
         Assert.True(component.Find("#output-mode").HasAttribute("disabled"));
+        Assert.True(component.Find("#compatibility-mode").HasAttribute("disabled"));
         Assert.True(component.Find("#convert-button").HasAttribute("disabled"));
         Assert.True(component.Find("[data-clip-id='0']").HasAttribute("disabled"));
         Assert.True(SelectAllButton(component).HasAttribute("disabled"));

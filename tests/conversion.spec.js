@@ -47,6 +47,100 @@ test('converts an H.264 and AC-3 transport stream into a playable MP4', async ({
     await verifyMp4(await download.path());
 });
 
+test('compatibility mode deinterlaces and re-encodes an interlaced clip', async ({ page }, testInfo) => {
+    const input = testInfo.outputPath('interlaced.mts');
+    await execFileAsync('ffmpeg', [
+        '-v', 'error', '-y', '-i', fileURLToPath(fixture),
+        '-map', '0:v:0', '-map', '0:a:0', '-vf', 'scale=1920:1080,tinterlace=interleave_top',
+        '-c:v', 'libx264', '-flags', '+ilme+ildct', '-x264-params', 'tff=1',
+        '-c:a', 'copy', '-f', 'mpegts', input
+    ]);
+    const original = JSON.parse((await execFileAsync('ffprobe', [
+        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=field_order', '-of', 'json', input
+    ])).stdout);
+    expect(original.streams[0].field_order).toBe('tt');
+
+    await page.goto('/');
+    await expect(page.locator('#file-picker')).toBeEnabled();
+    await page.locator('#output-mode').selectOption('photos');
+    await page.locator('#compatibility-mode').check();
+    await page.locator('#file-picker').setInputFiles(input);
+    await expect(page.getByRole('status')).toContainText('Found 1 clip');
+    await expect(page.locator('.thumbnail img')).toBeVisible();
+    const thumbnail = testInfo.outputPath('preview.jpg');
+    const thumbnailBytes = await page.locator('.thumbnail img').evaluate(async image =>
+        Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+    await writeFile(thumbnail, Buffer.from(thumbnailBytes));
+    const readFrame = async (path, filters) => (await execFileAsync('ffmpeg', [
+        '-v', 'error', '-i', path, ...(filters ? ['-vf', filters] : []),
+        '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'
+    ], { encoding: 'buffer' })).stdout;
+    const expectedFrame = await readFrame(input, 'yadif,scale=320:-2');
+    const previewFrame = await readFrame(thumbnail);
+    expect(previewFrame.length).toBe(expectedFrame.length);
+    let difference = 0;
+    for (let i = 0; i < previewFrame.length; i++) difference += Math.abs(previewFrame[i] - expectedFrame[i]);
+    expect(difference / previewFrame.length).toBeLessThan(20);
+    await page.getByRole('button', { name: 'Select all' }).click();
+    await page.locator('#convert-button').click();
+    await expect(page.getByRole('status')).toContainText('Finished: 1 of 1 clips ready to share.');
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download' }).click();
+    const path = await (await downloadPromise).path();
+    await verifyMp4(path);
+    const converted = JSON.parse((await execFileAsync('ffprobe', [
+        '-v', 'error', '-select_streams', 'v:0',
+        '-show_entries', 'stream=field_order,pix_fmt', '-of', 'json', path
+    ])).stdout);
+    expect(converted.streams[0]).toMatchObject({ field_order: 'progressive', pix_fmt: 'yuv420p' });
+    const { stdout } = await execFileAsync('ffmpeg', [
+        '-v', 'error', '-i', path, '-frames:v', '1', '-vf', 'scale=1:1',
+        '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'
+    ], { encoding: 'buffer' });
+    expect([...stdout].reduce((sum, value) => sum + value, 0)).toBeGreaterThan(50);
+});
+
+test('compatibility mode reports missing disk-backed worker support', async ({ page }) => {
+    await page.route('**/js/compatibility-worker.js', async route => {
+        const response = await route.fetch();
+        const script = (await response.text()).replace(
+            "typeof outputHandle.createSyncAccessHandle !== 'function'", 'true'
+        );
+        await route.fulfill({ response, body: script });
+    });
+    await page.goto('/');
+    await expect(page.locator('#file-picker')).toBeEnabled();
+    await page.locator('#output-mode').selectOption('photos');
+    await page.locator('#compatibility-mode').check();
+    await page.locator('#file-picker').setInputFiles(fileURLToPath(fixture));
+    await expect(page.getByRole('status')).toContainText('Found 1 clip');
+    await page.getByRole('button', { name: 'Select all' }).click();
+    await page.locator('#convert-button').click();
+    await expect(page.locator('.clip-status')).toContainText(
+        'This browser does not support disk-backed compatibility conversion'
+    );
+    await expect(page.getByRole('heading', { name: 'Temporary exports' })).toHaveCount(0);
+});
+
+test('compatibility mode reports invalid video and removes its temporary output', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#file-picker')).toBeEnabled();
+    await page.locator('#output-mode').selectOption('photos');
+    await page.locator('#compatibility-mode').check();
+    await page.locator('#file-picker').setInputFiles({
+        name: 'invalid.mts', mimeType: 'video/mp2t', buffer: Buffer.from('not a transport stream')
+    });
+    await expect(page.getByRole('status')).toContainText('Found 1 clip');
+    await page.getByRole('button', { name: 'Select all' }).click();
+    await page.locator('#convert-button').click();
+    await expect(page.getByRole('status')).toContainText('Finished: 0 of 1 clips ready to share.');
+    await expect(page.locator('.clip-status')).toContainText('Failed:');
+    await expect(page.getByRole('heading', { name: 'Temporary exports' })).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('#file-picker')).toBeEnabled();
+    await expect(page.getByRole('heading', { name: 'Temporary exports' })).toHaveCount(0);
+});
+
 test('reports invalid input without creating a completed export', async ({ page }) => {
     await selectClips(page, {
         name: 'invalid.mts',
