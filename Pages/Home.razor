@@ -14,23 +14,23 @@
     <section class="toolbar">
         <label class="button primary">
             Choose AVCHD folder
-            <input id="folder-picker" type="file" webkitdirectory multiple disabled="@(busy || scanning || !ready)" />
+            <input id="folder-picker" type="file" webkitdirectory multiple disabled="@(ActionsBusy || scanning || !ready)" />
         </label>
         <label class="button">
             Choose clip files
-            <input id="file-picker" type="file" multiple disabled="@(busy || scanning || !ready)" />
+            <input id="file-picker" type="file" multiple disabled="@(ActionsBusy || scanning || !ready)" />
         </label>
-        <button @onclick="ToggleAll" disabled="@(busy || clips.Count == 0)">@(AllSelected ? "Deselect all" : "Select all")</button>
+        <button @onclick="ToggleAll" disabled="@(ActionsBusy || clips.Count == 0)">@(AllSelected ? "Deselect all" : "Select all")</button>
         <label for="output-mode">Save via</label>
-        <select id="output-mode" @bind="outputMode" disabled="@busy">
+        <select id="output-mode" @bind="outputMode" disabled="@ActionsBusy">
             <option value="photos">Photos / Files</option>
             <option value="folder">Desktop folder</option>
         </select>
         <label>
-            <input id="compatibility-mode" type="checkbox" @bind="compatibilityMode" disabled="@(busy || scanning || !ready || outputMode != "photos")" />
+            <input id="compatibility-mode" type="checkbox" @bind="compatibilityMode" disabled="@(ActionsBusy || scanning || !ready || outputMode != "photos")" />
             iPad compatibility (slower)
         </label>
-        <button id="convert-button" disabled="@(busy || scanning || SelectedCount == 0)">Convert selected (@SelectedCount)</button>
+        <button id="convert-button" disabled="@(ActionsBusy || scanning || SelectedCount == 0)">Convert selected (@SelectedCount)</button>
     </section>
 
     @if (!string.IsNullOrEmpty(message))
@@ -63,6 +63,10 @@
         <section class="exports" aria-label="Temporary exports">
             <h2>Temporary exports</h2>
             <p>Use Share and choose Save Video if offered, or download to Files. Check the video before removing its temporary copy.</p>
+            <div class="export-actions">
+                <button type="button" data-download-all disabled="@(ActionsBusy || !stagedExports.Any(item => item.Complete))">Download all</button>
+                <button type="button" @onclick="RemoveAllExports" disabled="@ActionsBusy">Delete all temp copies</button>
+            </div>
             @foreach (var item in stagedExports)
             {
                 <div class="export">
@@ -70,10 +74,17 @@
                     <div class="export-actions">
                         @if (item.Complete)
                         {
-                            <button type="button" data-share-export="@item.Id" disabled="@busy">Share / Save to Photos</button>
-                            <a class="button" href="@item.Url" download="@item.Name">Download</a>
+                            <button type="button" data-share-export="@item.Id" disabled="@ActionsBusy">Share / Save to Photos</button>
+                            @if (removingExports)
+                            {
+                                <button type="button" disabled>Download</button>
+                            }
+                            else
+                            {
+                                <a class="button" href="@item.Url" download="@item.Name">Download</a>
+                            }
                         }
-                        <button type="button" @onclick="() => RemoveExport(item.Id)" disabled="@busy">Remove temporary copy</button>
+                        <button type="button" @onclick="() => RemoveExport(item.Id)" disabled="@ActionsBusy">Remove temporary copy</button>
                     </div>
                 </div>
             }
@@ -103,7 +114,7 @@
                         {
                             <span>Preview unavailable</span>
                         }
-                        <input type="checkbox" data-clip-id="@clip.Id" @bind="clip.Selected" disabled="@busy" aria-label="@($"Select {clip.Path}")" />
+                        <input type="checkbox" data-clip-id="@clip.Id" @bind="clip.Selected" disabled="@ActionsBusy" aria-label="@($"Select {clip.Path}")" />
                     </div>
                     <div class="clip-info">
                         <strong title="@clip.Path">@clip.Name</strong>
@@ -127,12 +138,14 @@
     private DotNetObjectReference<Home>? reference;
     private string message = "";
     private bool busy;
+    private bool removingExports;
     private bool scanning;
     private bool ready;
     private bool compatibilityMode;
     private string outputMode = "photos";
     private int previewsCompleted;
     private int SelectedCount => clips.Count(c => c.Selected);
+    private bool ActionsBusy => busy || removingExports;
     private bool AllSelected => clips.Count > 0 && clips.All(c => c.Selected);
     private string PreviewActivity => clips.Count == 0 ? "Reading selected files..."
         : previewsCompleted < clips.Count ? $"Generating preview {previewsCompleted + 1} of {clips.Count}: {clips[previewsCompleted].Name}"
@@ -241,7 +254,8 @@
 
     private async Task RemoveExport(string id)
     {
-        if (module is null) return;
+        if (module is null || ActionsBusy) return;
+        removingExports = true;
         try
         {
             await module.InvokeVoidAsync("removeExport", id);
@@ -249,6 +263,33 @@
         catch (JSException ex)
         {
             message = $"Could not remove temporary export: {ex.Message}";
+        }
+        finally
+        {
+            removingExports = false;
+        }
+    }
+
+    private async Task RemoveAllExports()
+    {
+        if (module is null || ActionsBusy) return;
+        removingExports = true;
+        try
+        {
+            var confirmed = await JS.InvokeAsync<bool>("confirm",
+                "Delete all temporary copies, including incomplete conversions? This cannot be undone. Originals and downloaded or shared files are not affected.");
+            if (!confirmed) return;
+            message = "Removing temporary copies...";
+            await InvokeAsync(StateHasChanged);
+            await module.InvokeVoidAsync("removeAllExports");
+        }
+        catch (JSException ex)
+        {
+            message = $"Could not remove all temporary exports: {ex.Message}";
+        }
+        finally
+        {
+            removingExports = false;
         }
     }
 

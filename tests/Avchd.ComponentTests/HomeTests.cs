@@ -180,6 +180,20 @@ public class HomeTests : BunitContext
     }
 
     [Fact]
+    public async Task BulkDownloadIsUnavailableForIncompleteExports()
+    {
+        SetUpMedia();
+        var component = Render<Home>();
+        await component.InvokeAsync(() => component.Instance.SetExports(
+        [
+            new() { Id = "incomplete", Name = "partial.mp4", Complete = false }
+        ]));
+
+        Assert.True(component.Find("[data-download-all]").HasAttribute("disabled"));
+        Assert.False(component.FindAll("button").Single(button => button.TextContent == "Delete all temp copies").HasAttribute("disabled"));
+    }
+
+    [Fact]
     public void InitializationFailureIsReportedAndPickersStayDisabled()
     {
         var module = JSInterop.SetupModule("./js/media.js");

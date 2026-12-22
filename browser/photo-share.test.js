@@ -56,7 +56,8 @@ test('restored exports share on user action and remain until explicitly removed'
         assert.deepEqual(calls.find(call => call[0] === 'SetClips')[1], []);
         assert.equal(selection.value, '');
 
-        listeners.click({ target: { closest: () => ({ dataset: { shareExport: id }, disabled: false }) } });
+        const shareTarget = { closest: selector => selector === '[data-share-export]' ? { dataset: { shareExport: id }, disabled: false } : null };
+        listeners.click({ target: shareTarget });
         assert.equal(shares.length, 1);
         assert.equal(shares[0].files[0].type, 'video/mp4');
         await new Promise(resolve => setImmediate(resolve));
@@ -64,13 +65,13 @@ test('restored exports share on user action and remain until explicitly removed'
         assert.equal(removed, false);
 
         navigator.share = async () => { throw new DOMException('Canceled', 'AbortError'); };
-        listeners.click({ target: { closest: () => ({ dataset: { shareExport: id }, disabled: false }) } });
+        listeners.click({ target: shareTarget });
         await new Promise(resolve => setImmediate(resolve));
         assert.match(calls.at(-1)[1], /Sharing was canceled/);
         assert.equal(removed, false);
 
         navigator.canShare = () => false;
-        listeners.click({ target: { closest: () => ({ dataset: { shareExport: id }, disabled: false }) } });
+        listeners.click({ target: shareTarget });
         await new Promise(resolve => setImmediate(resolve));
         assert.match(calls.at(-1)[1], /Use Download/);
         assert.equal(removed, false);

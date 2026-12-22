@@ -9,6 +9,32 @@ async function openApp(page) {
     await expect(page.locator('#file-picker')).toBeEnabled();
 }
 
+async function seedTemporaryExports(page) {
+    await openApp(page);
+    await page.evaluate(async () => {
+        const origin = await navigator.storage.getDirectory();
+        const root = await origin.getDirectoryHandle('avchd-prototype-exports-v1', { create: true });
+        const entries = [
+            { id: '11111111-1111-4111-8111-111111111111', name: 'first.mp4', data: 'first video', complete: true },
+            { id: '22222222-2222-4222-8222-222222222222', name: 'second.mp4', data: 'second video', complete: true },
+            { id: '33333333-3333-4333-8333-333333333333', name: 'partial.mp4', complete: false }
+        ];
+        for (const entry of entries) {
+            const directory = await root.getDirectoryHandle(entry.id, { create: true });
+            const write = async (name, data) => {
+                const handle = await directory.getFileHandle(name, { create: true });
+                const stream = await handle.createWritable();
+                await stream.write(data);
+                await stream.close();
+            };
+            await write('export.json', JSON.stringify({ name: entry.name, complete: entry.complete }));
+            if (entry.complete) await write(entry.name, entry.data);
+        }
+    });
+    await page.reload();
+    await expect(page.locator('.export')).toHaveCount(3);
+}
+
 test('filters and selects clips, keeping the conversion count in sync', async ({ page }) => {
     const buffer = await readFile(fixture);
     await openApp(page);
@@ -179,4 +205,87 @@ test('shows conversion progress and restores exports until explicitly removed', 
     await page.reload();
     await expect(page.locator('#file-picker')).toBeEnabled();
     await expect(page.getByRole('heading', { name: 'Temporary exports' })).toHaveCount(0);
+});
+
+test('downloads completed exports individually and confirms deleting all copies', async ({ page }) => {
+    await seedTemporaryExports(page);
+    const downloads = [];
+    page.on('download', download => downloads.push(download));
+    await page.getByRole('button', { name: 'Download all' }).click();
+    await expect.poll(() => downloads.length).toBe(2);
+    await expect(page.getByRole('status')).toContainText('Allow multiple downloads');
+    const contents = new Map();
+    for (const download of downloads) {
+        contents.set(download.suggestedFilename(), await readFile(await download.path(), 'utf8'));
+    }
+    expect(contents).toEqual(new Map([['first.mp4', 'first video'], ['second.mp4', 'second video']]));
+
+    let confirmation;
+    page.once('dialog', async dialog => {
+        confirmation = dialog.message();
+        await dialog.dismiss();
+    });
+    await page.getByRole('button', { name: 'Delete all temp copies' }).click();
+    expect(confirmation).toContain('including incomplete conversions');
+    await expect(page.locator('.export')).toHaveCount(3);
+
+    await page.evaluate(() => {
+        const removeEntry = FileSystemDirectoryHandle.prototype.removeEntry;
+        FileSystemDirectoryHandle.prototype.removeEntry = async function (name, options) {
+            if (!window.releaseDeletion) {
+                await new Promise(resolve => { window.releaseDeletion = resolve; });
+            }
+            return removeEntry.call(this, name, options);
+        };
+    });
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Delete all temp copies' }).click();
+    try {
+        await expect.poll(() => page.evaluate(() => typeof window.releaseDeletion)).toBe('function');
+        await expect(page.getByRole('button', { name: 'Download all' })).toBeDisabled();
+        await expect(page.getByRole('button', { name: 'Delete all temp copies' })).toBeDisabled();
+        await expect(page.locator('#file-picker')).toBeDisabled();
+        await expect(page.getByRole('link', { name: 'Download' })).toHaveCount(0);
+    } finally {
+        await page.evaluate(() => window.releaseDeletion());
+    }
+    await expect(page.getByRole('status')).toContainText('Removed 3 temporary copies');
+    await expect(page.getByRole('heading', { name: 'Temporary exports' })).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('#file-picker')).toBeEnabled();
+    await expect(page.getByRole('heading', { name: 'Temporary exports' })).toHaveCount(0);
+});
+
+test('reports when a bulk download request fails', async ({ page }) => {
+    await seedTemporaryExports(page);
+    await page.evaluate(() => {
+        const click = HTMLAnchorElement.prototype.click;
+        let attempts = 0;
+        HTMLAnchorElement.prototype.click = function () {
+            if (++attempts === 2) throw new Error('Download rejected');
+            return click.call(this);
+        };
+    });
+    await page.getByRole('button', { name: 'Download all' }).click();
+    await expect(page.getByRole('status')).toContainText('Could not request all downloads after 1 of 2: Download rejected');
+    await expect(page.locator('.export')).toHaveCount(3);
+});
+
+test('reports partial bulk deletion and retains copies that could not be removed', async ({ page }) => {
+    await seedTemporaryExports(page);
+    await page.evaluate(() => {
+        const removeEntry = FileSystemDirectoryHandle.prototype.removeEntry;
+        FileSystemDirectoryHandle.prototype.removeEntry = function (name, options) {
+            if (name === '22222222-2222-4222-8222-222222222222') {
+                return Promise.reject(new Error('Storage denied'));
+            }
+            return removeEntry.call(this, name, options);
+        };
+    });
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Delete all temp copies' }).click();
+    await expect(page.getByRole('status')).toContainText('Removed 2 temporary copies; 1 could not be removed: second.mp4: Storage denied');
+    await expect(page.locator('.exports strong')).toHaveText('second.mp4');
+    await page.reload();
+    await expect(page.locator('.exports strong')).toHaveText('second.mp4');
 });

@@ -74,6 +74,38 @@ function shareStagedExport(event) {
     }
 }
 
+function handleExportAction(event) {
+    const button = event.target?.closest?.('[data-download-all]');
+    if (!button) {
+        shareStagedExport(event);
+        return;
+    }
+    if (button.disabled) return;
+    const exports = [...stagedExports.values()].filter(item => item.complete && item.url);
+    if (!exports.length) {
+        void notifyStatus('No completed temporary exports are available to download.').catch(console.error);
+        return;
+    }
+    let requested = 0;
+    try {
+        for (const item of exports) {
+            const link = document.createElement('a');
+            link.href = item.url;
+            link.download = item.name;
+            document.body.append(link);
+            try {
+                link.click();
+                requested++;
+            } finally {
+                link.remove();
+            }
+        }
+        void notifyStatus(`Requested ${requested} downloads. Allow multiple downloads if prompted and check the files before removing temporary copies.`).catch(console.error);
+    } catch (error) {
+        void notifyStatus(`Could not request all downloads after ${requested} of ${exports.length}: ${errorText(error)}`).catch(console.error);
+    }
+}
+
 function resetPreviewDecoder() {
     const decoder = previewDecoder;
     previewDecoder = undefined;
@@ -385,7 +417,7 @@ export async function initialize(reference) {
     folderPicker.addEventListener('change', loadFolder);
     filePicker.addEventListener('change', loadFolder);
     convertButton.addEventListener('click', convertSelected);
-    document.addEventListener('click', shareStagedExport);
+    document.addEventListener('click', handleExportAction);
     if (photoStore.supported) {
         try {
             for (const record of await photoStore.list()) addStagedExport(record);
@@ -407,11 +439,31 @@ export async function removeExport(id) {
     await notifyStatus('Temporary copy removed. Check Photos or Files for your saved video.');
 }
 
+export async function removeAllExports() {
+    let removed = 0;
+    const failures = [];
+    for (const [id, item] of stagedExports) {
+        try {
+            await photoStore.remove(id);
+            if (item.url) URL.revokeObjectURL(item.url);
+            stagedExports.delete(id);
+            removed++;
+        } catch (error) {
+            failures.push(`${item.name}: ${errorText(error)}`);
+        }
+    }
+    await publishStagedExports();
+    if (failures.length) {
+        throw new Error(`Removed ${removed} temporary copies; ${failures.length} could not be removed: ${failures.join('; ')}`);
+    }
+    await notifyStatus(`Removed ${removed} temporary copies. Check Photos or Files for your saved videos.`);
+}
+
 export function dispose() {
     folderPicker?.removeEventListener('change', loadFolder);
     filePicker?.removeEventListener('change', loadFolder);
     convertButton?.removeEventListener('click', convertSelected);
-    document.removeEventListener('click', shareStagedExport);
+    document.removeEventListener('click', handleExportAction);
     files = [];
     for (const url of previewUrls) URL.revokeObjectURL(url);
     previewUrls = [];
